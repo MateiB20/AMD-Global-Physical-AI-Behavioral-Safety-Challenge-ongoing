@@ -1,0 +1,7 @@
+.idea/
+generated/
+outputs/
+*.npz
+*.zip
+__pycache__/
+.venv/

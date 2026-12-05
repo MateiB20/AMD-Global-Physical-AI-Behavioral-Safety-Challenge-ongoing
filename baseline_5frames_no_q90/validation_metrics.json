@@ -1,0 +1,9 @@
+{
+  "validation_rows": 173,
+  "validation_rmse": 0.25001298668793376,
+  "train_prior_rmse": 0.3031254781689919,
+  "all_zero_rmse": 0.36285588898973975,
+  "features": 902,
+  "validation_seed": 41,
+  "train_rows": 864
+}

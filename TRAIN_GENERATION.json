@@ -1,0 +1,10 @@
+{
+  "version": "P1-v8-release1",
+  "seed": "20261107-train-v1",
+  "per_cell": 4,
+  "futures": 64,
+  "workers": 3,
+  "rows": 864,
+  "ordering": "lexicographic ID",
+  "simulator": "Habitat-Lab/Sim 0.3.3"
+}
