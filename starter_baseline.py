@@ -15,6 +15,8 @@ import torch.optim as optim
 from torch.autograd import Variable
 import torch
 from torch.utils.data import TensorDataset, DataLoader
+from sklearn.multioutput import MultiOutputRegressor
+from catboost import CatBoostRegressor
 
 """
 class RobotNN(nn.Module):
@@ -87,6 +89,15 @@ def recursive_feature_elimination(X, y, it, iv):
         XX = X[:, remaining_features]
         model = make_model().fit(XX[it], y[it])
         pred = model.predict(XX[iv])
+        for i, target in enumerate(TARGETS):
+            error = rmse(y[iv, i], pred[:, i])
+            prior = np.full(len(iv), y[it, i].mean())
+            prior_error = rmse(y[iv, i], prior)
+            print(
+                f"{target}: "
+                f"RMSE={error:.6f}, "
+                f"Baseline={prior_error:.6f}"
+            )
         error = rmse(y[iv], pred)
         print(
             f"Keeping {p * 100:.0f}% features. "
@@ -208,20 +219,69 @@ def matrix(table,root):
 def rmse(y,p):
     return float(np.sqrt(np.mean(np.square(np.asarray(y,dtype=np.float64)-p))))
 
+
+
+"""
+class ActionSpecificRegressor:
+    def __init__(self):
+        self.models = [
+            ExtraTreesRegressor(
+                n_estimators=256,
+                min_samples_leaf=3,
+                max_features=.8,
+                n_jobs=4,
+                random_state=41
+            )
+            for _ in range(3)
+        ]
+    def fit(self, X, y):
+        for i in range(3):
+            self.models[i].fit(X,y[:, i*3:(i+1)*3])
+        return self
+    def predict(self, X):
+        predictions = []
+        for model in self.models:
+            predictions.append(model.predict(X))
+        return np.concatenate(predictions, axis=1)
+"""
+
+
 def make_model():
+    #return ActionSpecificRegressor()
+    # return MultiOutputRegressor(
     return ExtraTreesRegressor(
-        n_estimators=256,
-        #more stable predictions
-        #n_estimators=512,
-        min_samples_leaf=3,
-        #more regularized learning
-        #min_samples_leaf=5,
-        max_features=.8,
-        n_jobs=4,
-        random_state=41
-        #mild restrictions to how many levels deep a decision tree is allowed to grow
-        #max_depth=20
+            n_estimators=256,
+            #more stable predictions
+            #n_estimators=512,
+            min_samples_leaf=3,
+            #more regularized learning
+            #min_samples_leaf=5,
+            #more specific relationships between observations
+            #min_samples_leaf=1,
+            #min_samples_leaf=2,
+            max_features=.8,
+            #different trees are encouraged to learn different patterns
+            #max_features=.5,
+            n_jobs=4,
+            random_state=41
+            #mild restrictions to how many levels deep a decision tree is allowed to grow
+            #max_depth=20
+        )
+    #)
+
+"""
+def make_model():
+    return CatBoostRegressor(
+        iterations=1500,
+        depth=4,
+        learning_rate=0.03,
+        l2_leaf_reg=5,
+        loss_function="MultiRMSE",
+        random_seed=41,
+        thread_count=4,
+        verbose=100
     )
+"""
 
 def train(train_csv, output):
     train_csv=Path(train_csv)
@@ -257,7 +317,7 @@ def train(train_csv, output):
     )
     X = X[:, remaining_features]
     print("Selected features:", len(remaining_features))
-    model=make_model().fit(X[it],y[it])
+    model=make_model().fit(X[it],y[it], eval_set=(X[iv], y[iv]),early_stopping_rounds=100,use_best_model=True)
 
 
     """
@@ -338,6 +398,7 @@ def train(train_csv, output):
     # final evaluation on test set
     testAccuracy = evaluateModel(model, XValTensor, yValTensor)
     print(f'Final test accuracy with best hidden size {bestHiddenSize}: {testAccuracy}')
+    """
 
     pred=model.predict(X[iv])
     prior=np.broadcast_to(y[it].mean(0),y[iv].shape)
@@ -349,15 +410,19 @@ def train(train_csv, output):
     pd.DataFrame(pred,columns=TARGETS).to_csv(output/'validation_predictions.csv',index=False)
     (output/'validation_metrics.json').write_text(json.dumps(metrics,indent=2))
     # All released Train is permissible after local validation. No Test reads here.
-    model=make_model().fit(X,y)
-    """
+    #model=make_model().fit(X,y)
+    best_iterations = model.tree_count_
+    print("Selected number of trees:", best_iterations)
+    model = make_model()
+    model.set_params(iterations=best_iterations)
+    model.fit(X, y)
 
     model_data = {
         "model": model,
         "selected_features": remaining_features
     }
     joblib.dump(model_data, output/'baseline.joblib')
-    joblib.dump(model, output / 'baseline.joblib')
+    #joblib.dump(model, output / 'baseline.joblib')
     return model_data
     #return model
 
@@ -396,6 +461,7 @@ if __name__=='__main__':
     if a.model:
         model = joblib.load(a.model)
     else:
-        model = train(a.train, a.output)[0]
+        #model = train(a.train, a.output)[0]
+        model = train(a.train, a.output)
     if a.test:
         predict(model,a.test,a.output/'Submission.csv')
