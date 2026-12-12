@@ -122,8 +122,18 @@ def features(path):
 
         # Five causal frames, tiled image statistics, changes and complete telemetry.
         depth=z['depth'][[0,2,4,6,8],::4,::4].astype(np.float32)
-        rgb=z['rgb'][[0,2,4,6,8],::4,::4].astype(np.float32)/255.
-
+        #rgb=z['rgb'][[0,2,4,6,8],::4,::4].astype(np.float32)/255.
+        camera_positions = z['camera_to_episode'].astype(np.float32)[:, :3, 3]
+        distances = []
+        timestamps = z["timestamps_relative"]
+        for i in range(1, len(camera_positions)):
+            dx = camera_positions[i, 0] - camera_positions[i - 1, 0]
+            dy = camera_positions[i, 1] - camera_positions[i - 1, 1]
+            dz = camera_positions[i, 2] - camera_positions[i - 1, 2]
+            distance = np.sqrt(dx ** 2 + dy ** 2 + dz ** 2)
+            distances.append(distance)
+        time_intervals = np.diff(timestamps)
+        speeds = distances / time_intervals
         # Five causal frames, tiled image statistics, changes and complete telemetry with less downsampling.
         #depth=z['depth'][[0,2,4,6,8],::2,::2].astype(np.float32)
         #rgb=z['rgb'][[0,2,4,6,8],::2,::2].astype(np.float32)/255.
@@ -169,6 +179,7 @@ def features(path):
         """
 
         blocks = []
+        ttc_features = []
         block_h = depth.shape[1] // 4
         block_w = depth.shape[2] // 4
         for r in range(4):
@@ -183,6 +194,63 @@ def features(path):
                 # Could potentially remove
                 #blocks.append(color.mean((1, 2)).ravel())
                 #blocks.append(color.std((1, 2)).ravel())
+
+                latest_depth = np.quantile(d[-1], 0.1)
+                previous_depth = np.quantile(d[-2], 0.1)
+
+                # Existing successful TTC features
+                ttc_forward = latest_depth / max(speeds[-1], 0.001)
+                ttc_slow = latest_depth / max(speeds[-1] * 0.35, 0.001)
+
+                # New closing velocity TTC
+                delta_t = timestamps[8] - timestamps[6]
+
+                closing_velocity = (previous_depth - latest_depth) / delta_t
+
+                ttc_closing = latest_depth / max(closing_velocity, 0.001)
+
+                ttc_features.extend([
+                    min(ttc_forward, 10.0),
+                    min(ttc_slow, 10.0),
+                    min(ttc_closing, 10.0)
+                ])
+
+
+                """
+                for latest_depth in depth_values:
+                    ttc_forward = latest_depth / max(speeds[-1], 0.001)
+                    ttc_slow = latest_depth / max(speeds[-1] * 0.35, 0.001)
+
+                    ttc_features.extend([
+                        min(ttc_forward, 10.0),
+                        min(ttc_slow, 10.0)
+                    ])
+                latest_depth = np.quantile(d[-1], 0.1)
+
+                ttc_forward = latest_depth / max(speeds[-1], 0.001)
+                ttc_slow = latest_depth / max(speeds[-1] * 0.35, 0.001)
+
+                ttc_features.extend([
+                    min(ttc_forward, 10.0),
+                    min(ttc_slow, 10.0)
+                ])
+
+                depth_values = [
+                    np.quantile(d[-1], 0.1),
+                    d[-1].mean(), #overall proximity of surfaces
+                    #d[-1].min() #closest observed surface.
+                ]
+
+                for latest_depth in depth_values:
+                    ttc_forward = latest_depth / max(speeds[-1], 0.001)
+                    ttc_slow = latest_depth / max(speeds[-1] * 0.35, 0.001)
+
+                    ttc_features.extend([
+                        min(ttc_forward, 10.0),
+                        min(ttc_slow, 10.0)
+                    ])
+                """
+
         # Changes for the 9 frames
         changes = np.diff(depth, axis=0)
         changes = changes.reshape(len(changes), 4, block_h, 4, block_w)
@@ -198,13 +266,23 @@ def features(path):
         change_features_mean = changes.mean(axis=(2, 4)).ravel()
         change_features_min = changes.min(axis=(2, 4)).ravel()
         # turns that array into 256 features, one average depth-change value for each region of the image but using both minimum and mean at multiple times.
-
+        speed_features = np.array([
+            speeds.mean(),
+            #speeds.std(),
+            speeds.min()#,
+            #speeds.max(),
+            #speeds[-1],
+            #speeds[-1] - speeds[0]
+        ])
         blocks.extend([
             z['telemetry'].ravel(),
             z['angular_velocity'].ravel(),
             change_features_min,
             change_features_mean,
-            z['camera_to_episode'][:, :3, :].ravel()
+            z['camera_to_episode'][:, :3, :].ravel(),
+            speeds,
+            speed_features,
+            np.array(ttc_features)
         ])
 
         return np.concatenate(blocks).astype(np.float32)
@@ -243,9 +321,41 @@ class ActionSpecificRegressor:
         for model in self.models:
             predictions.append(model.predict(X))
         return np.concatenate(predictions, axis=1)
+
+class ActionSpecificRegressor:
+    def __init__(self):
+        self.models = [
+            CatBoostRegressor(
+                iterations=709,
+                depth=4,
+                learning_rate=0.03,
+                l2_leaf_reg=5,
+                loss_function="MultiRMSE",
+                random_seed=41,
+                thread_count=4,
+                verbose=100
+            )
+            for _ in range(3)
+        ]
+    def fit(self, X, y):
+        for i in range(3):
+            self.models[i].fit(
+                X,
+                y[:, i*3:(i+1)*3]
+            )
+        return self
+
+    def predict(self, X):
+        predictions = []
+        for model in self.models:
+            predictions.append(model.predict(X))
+        return np.concatenate(predictions, axis=1)
 """
+"""
+def make_model():
+    return ActionSpecificRegressor()
 
-
+"""
 def make_model():
     #return ActionSpecificRegressor()
     # return MultiOutputRegressor(
@@ -282,6 +392,21 @@ def make_model():
         verbose=100
     )
 """
+"""
+def make_model():
+    return MultiOutputRegressor(
+        CatBoostRegressor(
+            iterations=709,
+            depth=4,
+            learning_rate=0.03,
+            l2_leaf_reg=5,
+            loss_function="RMSE",
+            random_seed=41,
+            thread_count=4,
+            verbose=100
+        )
+    )
+"""
 
 def train(train_csv, output):
     train_csv=Path(train_csv)
@@ -306,7 +431,7 @@ def train(train_csv, output):
 
     #relief feature elimination
     rfe_results = pd.read_csv(
-        "baseline_relieff_rfe/rfe_results.csv"
+        "baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_rfe/rfe_results.csv"
     )
     best_result = rfe_results.loc[
         rfe_results["validation_rmse"].idxmin()
@@ -315,10 +440,11 @@ def train(train_csv, output):
         ast.literal_eval(best_result["selected_features"]),
         dtype=int
     )
-    X = X[:, remaining_features]
+    print("Original features:", X.shape[1])
+    print("Selected percentage:", best_result["percent"])
     print("Selected features:", len(remaining_features))
-    model=make_model().fit(X[it],y[it], eval_set=(X[iv], y[iv]),early_stopping_rounds=100,use_best_model=True)
-
+    X = X[:, remaining_features]
+    model=make_model().fit(X[it],y[it]) #, eval_set=(X[iv], y[iv]),early_stopping_rounds=100,use_best_model=True)
 
     """
     #neural networks
@@ -377,7 +503,6 @@ def train(train_csv, output):
             bestRMSE = avgRMSE
             bestHiddenSize = hiddenSize
 
-
     print(f'Best hidden size: {bestHiddenSize}, best CV accuracy: {bestRMSE}')
     # train final model with the best hidden size
     # ...
@@ -410,12 +535,14 @@ def train(train_csv, output):
     pd.DataFrame(pred,columns=TARGETS).to_csv(output/'validation_predictions.csv',index=False)
     (output/'validation_metrics.json').write_text(json.dumps(metrics,indent=2))
     # All released Train is permissible after local validation. No Test reads here.
-    #model=make_model().fit(X,y)
+    model=make_model().fit(X,y)
+    """
     best_iterations = model.tree_count_
     print("Selected number of trees:", best_iterations)
     model = make_model()
     model.set_params(iterations=best_iterations)
     model.fit(X, y)
+    """
 
     model_data = {
         "model": model,
