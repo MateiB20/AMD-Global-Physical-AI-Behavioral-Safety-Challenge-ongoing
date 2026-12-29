@@ -18,6 +18,50 @@ from torch.utils.data import TensorDataset, DataLoader
 from sklearn.multioutput import MultiOutputRegressor
 from catboost import CatBoostRegressor
 
+
+def closest_approach(
+    robot_position,
+    robot_velocity,
+    human_position,
+    human_velocity,
+    horizon
+):
+    r = human_position - robot_position
+    v = human_velocity - robot_velocity
+
+    denominator = np.dot(v, v)
+
+    if denominator < 1e-8:
+        t_cpa = 0.0
+    else:
+        t_cpa = -np.dot(r, v) / denominator
+
+    t_cpa = np.clip(t_cpa, 0, horizon)
+
+    d_cpa = np.linalg.norm(r + t_cpa * v)
+
+    return t_cpa, d_cpa
+
+def depth_to_3d(depth, intrinsics):
+    fx = intrinsics[0, 0]
+    fy = intrinsics[1, 1]
+
+    cx = intrinsics[0, 2]
+    cy = intrinsics[1, 2]
+
+    height, width = depth.shape
+
+    u, v = np.meshgrid(
+        np.arange(width),
+        np.arange(height)
+    )
+
+    X = (u - cx) * depth / fx
+    Y = (v - cy) * depth / fy
+    Z = depth
+
+    return np.stack([X, Y, Z], axis=-1)
+
 """
 class RobotNN(nn.Module):
     def __init__(self, inputSize, hiddenSize):
@@ -114,6 +158,125 @@ def recursive_feature_elimination(X, y, it, iv):
 
 TARGETS=[f'risk_{a}_{h}s' for a in ('forward','slow','stop') for h in (1,2,3)]
 
+
+
+class HumanCNN(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(4, 8, kernel_size=3, padding=1)
+        self.conv2 = nn.Conv2d(8, 16, kernel_size=3, padding=1)
+        self.conv3 = nn.Conv2d(16, 24, kernel_size=3, padding=1)
+        self.conv4 = nn.Conv2d(24, 32, kernel_size=3, padding=1)
+        self.pool = nn.MaxPool2d(2)
+        self.fc = nn.Linear(32 * 3 * 4 + 12, 3)
+
+    def forward(self, x, camera):
+        x = self.pool(torch.relu(self.conv(x)))
+        x = self.pool(torch.relu(self.conv2(x)))
+        x = self.pool(torch.relu(self.conv3(x)))
+        x = self.pool(torch.relu(self.conv4(x)))
+        x = torch.flatten(x, 1)
+        x = torch.cat([x, camera], dim=1)
+        return self.fc(x)
+
+
+
+def prepare_cnn_input(z):
+    rgb = z["rgb"][:, ::4, ::4, :].astype(np.float32) / 255.0
+    depth = z["depth"][:, ::4, ::4].astype(np.float32)
+    depth = np.clip(np.nan_to_num(depth), 0, 10) / 10.0
+    images = np.concatenate([rgb, depth[:, :, :, None]], axis=3)
+    images = images.transpose(0, 3, 1, 2)
+    camera = z["camera_to_episode"][:, :3, :].reshape(9, 12)
+    return torch.tensor(images), torch.tensor(camera, dtype=torch.float32)
+
+
+def human_dataset(table, root):
+
+    all_images = []
+    all_cameras = []
+    all_human_positions = []
+    for path in table["sequence_path"]:
+        path = Path(root) / path
+        with np.load(path) as z:
+            images, camera = prepare_cnn_input(z)
+        annotation_path = (
+            Path("generated/generated/annotations")
+            / path.name
+        )
+        with np.load(annotation_path) as annotation:
+            positions = annotation["human_position_episode"]
+        all_images.append(images)
+        all_cameras.append(camera)
+        all_human_positions.append(
+            torch.tensor(positions, dtype=torch.float32)
+        )
+    return TensorDataset(
+        torch.cat(all_images),
+        torch.cat(all_cameras),
+        torch.cat(all_human_positions)
+    )
+
+
+def train_human_cnn(train_csv):
+    train_csv = Path(train_csv)
+    table = pd.read_csv(train_csv)
+    it, iv = train_test_split(
+        np.arange(len(table)),
+        test_size=0.2,
+        random_state=41
+    )
+    train_data = human_dataset(table.iloc[it], train_csv.parent)
+    val_data = human_dataset(table.iloc[iv], train_csv.parent)
+    train_loader = DataLoader(
+        train_data, batch_size=32, shuffle=True
+    )
+    torch.manual_seed(41)
+    cnn = HumanCNN()
+    optimizer = optim.Adam(cnn.parameters(), lr=0.001)
+    loss_function = nn.MSELoss()
+    best_rmse = float("inf")
+    for epoch in range(20):
+        cnn.train()
+        for images, camera, positions in train_loader:
+            optimizer.zero_grad()
+            predictions = cnn(images, camera)
+            loss = loss_function(predictions, positions)
+            loss.backward()
+            optimizer.step()
+        cnn.eval()
+        with torch.no_grad():
+            images, camera, positions = val_data.tensors
+            predictions = cnn(images, camera)
+            val_rmse = torch.sqrt(
+                loss_function(predictions, positions)
+            )
+        print(f"Epoch {epoch + 1}: Validation RMSE = {val_rmse.item():.6f}")
+        if val_rmse.item() < best_rmse:
+            best_rmse = val_rmse.item()
+            torch.save(cnn.state_dict(), "human_cnn_v3.pth")
+    torch.save(cnn.state_dict(), "human_cnn.pth")
+
+
+
+
+
+cnn = None
+def predict_human_positions(z):
+    global cnn
+    if cnn is None:
+        cnn = HumanCNN()
+        cnn.load_state_dict(
+            torch.load("human_cnn_v3.pth", map_location="cpu")
+        )
+        cnn.eval()
+    images, camera = prepare_cnn_input(z)
+    with torch.no_grad():
+        positions = cnn(images, camera)
+    return positions.numpy()
+
+
+
 def features(path):
     with np.load(path,allow_pickle=False) as z:
         # Three causal frames, tiled image statistics, changes and complete telemetry.
@@ -122,7 +285,7 @@ def features(path):
 
         # Five causal frames, tiled image statistics, changes and complete telemetry.
         depth=z['depth'][[0,2,4,6,8],::4,::4].astype(np.float32)
-        #rgb=z['rgb'][[0,2,4,6,8],::4,::4].astype(np.float32)/255.
+        rgb=z['rgb'][[0,2,4,6,8],::4,::4].astype(np.float32)/255.
         camera_positions = z['camera_to_episode'].astype(np.float32)[:, :3, 3]
         distances = []
         timestamps = z["timestamps_relative"]
@@ -134,6 +297,94 @@ def features(path):
             distances.append(distance)
         time_intervals = np.diff(timestamps)
         speeds = distances / time_intervals
+
+
+        human_positions = predict_human_positions(z)
+
+        # Current positions
+        robot_position = camera_positions[-1]
+        human_position = human_positions[-1]
+
+        # Time between the latest two frames
+        delta_t = timestamps[-1] - timestamps[-2]
+
+        # Robot velocity vector
+        robot_velocity = (
+                                 camera_positions[-1] - camera_positions[-2]
+                         ) / delta_t
+
+        # Human velocity vector
+        human_velocity = (
+                                 human_positions[-1] - human_positions[-2]
+                         ) / delta_t
+
+        # Human speed
+        human_speed = np.linalg.norm(human_velocity)
+
+        # Human movement direction
+        human_direction = (
+                human_velocity / max(human_speed, 0.001)
+        )
+
+        # Current relative position
+        relative_position = human_position - robot_position
+
+        # Current relative velocity
+        relative_velocity = human_velocity - robot_velocity
+
+        # Current separation
+        human_distance = np.linalg.norm(relative_position)
+
+        human_features = []
+
+        human_features.extend(human_velocity)
+        human_features.extend(human_direction)
+        human_features.append(human_speed)
+
+        human_features.extend(relative_position)
+        human_features.extend(relative_velocity)
+        human_features.append(human_distance)
+
+        trajectory_features = []
+
+        for multiplier in [1.0, 0.35, 0.0]:
+
+            action_velocity = robot_velocity * multiplier
+
+            for horizon in [1, 2, 3]:
+                # Predicted human position
+                future_human_position = (
+                        human_position + human_velocity * horizon
+                )
+
+                # Predicted robot position
+                future_robot_position = (
+                        robot_position + action_velocity * horizon
+                )
+
+                # Separation at the end of the horizon
+                separation = np.linalg.norm(
+                    future_human_position -
+                    future_robot_position
+                )
+
+                # Closest approach within the horizon
+                t_cpa, d_cpa = closest_approach(
+                    robot_position,
+                    action_velocity,
+                    human_position,
+                    human_velocity,
+                    horizon
+                )
+
+                trajectory_features.extend([
+                    separation,
+                    t_cpa,
+                    d_cpa
+                ])
+
+
+
         # Five causal frames, tiled image statistics, changes and complete telemetry with less downsampling.
         #depth=z['depth'][[0,2,4,6,8],::2,::2].astype(np.float32)
         #rgb=z['rgb'][[0,2,4,6,8],::2,::2].astype(np.float32)/255.
@@ -212,10 +463,49 @@ def features(path):
                 ttc_features.extend([
                     min(ttc_forward, 10.0),
                     min(ttc_slow, 10.0),
-                    min(ttc_closing, 10.0)
+                    min(ttc_closing, 10.0),
+                    closing_velocity
                 ])
+                for horizon in [1, 2, 3]:
+                    clearance_forward = (
+                            latest_depth - speeds[-1] * horizon
+                    )
 
+                    clearance_slow = (
+                            latest_depth - speeds[-1] * 0.35 * horizon
+                    )
 
+                    ttc_features.extend([
+                        clearance_forward,
+                        clearance_slow
+                    ])
+
+                """
+                # Estimate obstacle movement independently
+                # of the robot's forward movement
+                obstacle_velocity = speeds[-1] - closing_velocity
+
+                # Relative closing velocity under each action
+                relative_forward = speeds[-1] - obstacle_velocity
+
+                relative_slow = speeds[-1] * 0.35 - obstacle_velocity
+
+                relative_stop = -obstacle_velocity
+
+                # Action-specific relative TTC
+                ttc_relative_slow = latest_depth / max(
+                    relative_slow, 0.001
+                )
+
+                ttc_relative_stop = latest_depth / max(
+                    relative_stop, 0.001
+                )
+
+                ttc_features.extend([
+                    min(ttc_relative_slow, 10.0),
+                    min(ttc_relative_stop, 10.0)
+                ])
+                """
                 """
                 for latest_depth in depth_values:
                     ttc_forward = latest_depth / max(speeds[-1], 0.001)
@@ -274,6 +564,35 @@ def features(path):
             #speeds[-1],
             #speeds[-1] - speeds[0]
         ])
+
+
+
+        geometry_features = []
+        intrinsics = z["intrinsics"]
+        for frame in [0, 2, 4, 6, 8]:
+            points = depth_to_3d(
+                z["depth"][frame],
+                intrinsics
+            )
+            X = points[:, :, 0]
+            Y = points[:, :, 1]
+            Z = points[:, :, 2]
+            mask = (
+                    (np.abs(X) < 0.3) &
+                    (Z > 0) &
+                    np.isfinite(Z)
+            )
+            corridor_depth = Z[mask]
+            if corridor_depth.size > 0:
+                geometry_features.extend([
+                    np.quantile(corridor_depth, 0.1),
+                    np.quantile(corridor_depth, 0.5)
+                ])
+            else:
+                geometry_features.extend([10.0, 10.0])
+
+
+
         blocks.extend([
             z['telemetry'].ravel(),
             z['angular_velocity'].ravel(),
@@ -282,9 +601,11 @@ def features(path):
             z['camera_to_episode'][:, :3, :].ravel(),
             speeds,
             speed_features,
-            np.array(ttc_features)
+            np.array(ttc_features),
+            np.array(human_features),
+            np.array(trajectory_features)
+            #np.array(geometry_features)
         ])
-
         return np.concatenate(blocks).astype(np.float32)
 
 def matrix(table,root):
@@ -419,6 +740,7 @@ def train(train_csv, output):
     y=table[TARGETS].to_numpy()
     it,iv=train_test_split(np.arange(len(y)),test_size=.2,random_state=41)
 
+
     """
     #relief feature elimination tests
     np.arange(len(y))
@@ -430,9 +752,11 @@ def train(train_csv, output):
     """
 
     #relief feature elimination
-    rfe_results = pd.read_csv(
-        "baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_rfe/rfe_results.csv"
-    )
+    #rfe_results = pd.read_csv(
+    #    "baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_and_horizon_and_geometry_features_rfe/rfe_results.csv"
+    #)
+    """
+    rfe_results = pd.read_csv("baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_and_trajectories_rfe/rfe_results.csv")
     best_result = rfe_results.loc[
         rfe_results["validation_rmse"].idxmin()
     ]
@@ -444,6 +768,8 @@ def train(train_csv, output):
     print("Selected percentage:", best_result["percent"])
     print("Selected features:", len(remaining_features))
     X = X[:, remaining_features]
+    """
+    remaining_features = np.arange(X.shape[1])
     model=make_model().fit(X[it],y[it]) #, eval_set=(X[iv], y[iv]),early_stopping_rounds=100,use_best_model=True)
 
     """
@@ -585,6 +911,8 @@ if __name__=='__main__':
     print(a.output)
     a.output.mkdir(parents=True,exist_ok=True)
 
+    #train_human_cnn(a.train)
+    #"""
     if a.model:
         model = joblib.load(a.model)
     else:
@@ -592,3 +920,4 @@ if __name__=='__main__':
         model = train(a.train, a.output)
     if a.test:
         predict(model,a.test,a.output/'Submission.csv')
+    #"""
