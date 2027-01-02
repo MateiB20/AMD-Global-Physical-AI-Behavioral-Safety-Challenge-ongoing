@@ -10,15 +10,23 @@ Use this kit to generate labelled training episodes locally and run a CPU baseli
 
 The generator writes `generated/Train.csv` and its matching `inputs/*.npz`. Use that CSV for training so its paths resolve to the generated observations. The `Train.csv` on Zindi documents the reference sample.
 
+## Archived experiments
+
+The original runs live in `experiments/baseline_*/`. Some contain only feature selection or ensemble comparisons. Use a fresh directory under the ignored `outputs/` for each new run.
+
+Run `python features_importances.py` from the repository root to read the archived `experiments/baseline_5frames_no_rgb_no_q90_mean_min_speed_features_rfe_90/baseline.joblib`. This replaces `feature_importance_speed_rfe_90.csv` in the current directory.
+
 ## Run the baseline and make a submission
+
+Both current training scripts also import `skrebate`, `torch` and `catboost`, which are missing from `requirements-baseline.txt`. Keep `human_cnn_v3.pth` in the working directory for human position estimation.
 
 Put `Test.csv` and the extracted `TestInputs/` folder beside each other. From the kit root, run the following with the Python 3.12 baseline environment active. Replace the two example paths with your actual paths.
 
 ```bash
 python starter_baseline.py --train /path/to/workspace/generated/Train.csv \
-  --test /path/to/competition-data/Test.csv --output baseline_run
+  --test /path/to/competition-data/Test.csv --output outputs/baseline_run
 ```
 
-Use a full training run for the baseline. The two-episode setup check only verifies the simulator. The command writes `baseline_run/Submission.csv` with the same IDs, order and columns as `SampleSubmission.csv`. Use Test observations for inference only. The baseline's local `validation_rmse` pools all prediction errors; the Zindi score is 1 minus the mean of the nine per-column RMSE values.
+Use a full training run for the baseline. The two-episode setup check only verifies the simulator. The command writes `outputs/baseline_run/Submission.csv` with the same IDs, order and columns as `SampleSubmission.csv`. Use Test observations for inference only. The baseline's local `validation_rmse` pools all prediction errors; the Zindi score is 1 minus the mean of the nine per-column RMSE values.
 
 See `DataDescription.md` for the observation arrays and targets. Upstream 3D assets are downloaded separately under their applicable terms.

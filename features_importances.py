@@ -1,9 +1,12 @@
+from pathlib import Path
+
 import joblib
 import numpy as np
 import pandas as pd
 
 model_data = joblib.load(
-    "baseline_5frames_no_rgb_no_q90_mean_min_speed_features_rfe_90/baseline.joblib"
+    Path(__file__).resolve().parent / "experiments"
+    / "baseline_5frames_no_rgb_no_q90_mean_min_speed_features_rfe_90/baseline.joblib"
 )
 
 model = model_data["model"]
