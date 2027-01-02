@@ -5,3 +5,7 @@ outputs/
 *.zip
 __pycache__/
 .venv/
+
+generated_b/
+.ipynb_checkpoints/
+.vscode/

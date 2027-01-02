@@ -6,7 +6,7 @@ Use this kit to generate labelled training episodes locally and run a CPU baseli
 
 1. Extract this ZIP and read `simulator/README.md` and `THIRD_PARTY_NOTICES.md`. Set up the documented Linux x86-64 / Python 3.9 Habitat environment with an EGL renderer, and a separate Python 3.12 environment for the asset downloader and CPU baseline.
 2. In the Python 3.12 environment, install `requirements-baseline.txt` and download the pinned simulator assets to a writable workspace, following `simulator/README.md`.
-3. Open `GenerateTrain.ipynb` from the kit root. Set `SIM_PYTHON`, `SIM_WORKSPACE` and `RUN_SIMULATION=1` in the notebook environment. This produces two labelled episodes as a setup check. Use the full recipe in `simulator/README.md` and `TRAIN_GENERATION.json` for 864 episodes, or use a fresh seed and workspace for independent training data.
+3. Open `notebooks/GenerateTrain.ipynb` from the kit root. Set `SIM_PYTHON`, `SIM_WORKSPACE` and `RUN_SIMULATION=1` in the notebook environment. This produces two labelled episodes as a setup check. Use the full recipe in `simulator/README.md` and `docs/TRAIN_GENERATION.json` for 864 episodes, or use a fresh seed and workspace for independent training data.
 
 The generator writes `generated/Train.csv` and its matching `inputs/*.npz`. Use that CSV for training so its paths resolve to the generated observations. The `Train.csv` on Zindi documents the reference sample.
 
@@ -20,13 +20,20 @@ The original runs are grouped under `experiments/` by purpose:
 
 Use a fresh directory under the ignored `outputs/` for each new run.
 
-Run `python features_importances.py` from the repository root to read the archived `experiments/feature_selection/baseline_5frames_no_rgb_no_q90_mean_min_speed_features_rfe_90/baseline.joblib`. This replaces `feature_importance_speed_rfe_90.csv` in the current directory.
+Run `python scripts/features_importances.py` from the repository root to read the archived `experiments/feature_selection/baseline_5frames_no_rgb_no_q90_mean_min_speed_features_rfe_90/baseline.joblib`. This replaces `feature_importance_speed_rfe_90.csv` in the current directory.
 
 ## Run the baseline and make a submission
 
-Both current training scripts also import `skrebate`, `torch` and `catboost`, which are missing from `requirements-baseline.txt`. Keep `human_cnn_v3.pth` in the working directory for human position estimation.
+Install `requirements-baseline.txt` in a Python 3.12 environment. The scripts use `models/human_cnn_v3.pth`. Run commands from the repository root. Keep the LFS archive at the root and extract it once into an empty `generated/` directory, preserving the nested paths.
 
-Put `Test.csv` and the extracted `TestInputs/` folder beside each other. From the kit root, run the following with the Python 3.12 baseline environment active. Replace the two example paths with your actual paths.
+```bash
+python scripts/inspect_data.py
+python starter_baseline.py --train generated/generated/Train.csv --output outputs/new_run
+```
+
+Reference CSVs live in `data/raw/`. Use the generated CSV for training. The historical `data/processed/Train_combined.csv` also requires the separate `generated_b/` dataset. Run `scripts/merge_datasets.py` only when both lots exist. It replaces that index. Run the ensemble from a fresh output directory with absolute script and training paths to isolate CatBoost logs.
+
+Extract `TestInputs/` beside `data/raw/Test.csv`. From the kit root, run the following with the Python 3.12 baseline environment active. Replace the two example paths with your actual paths.
 
 ```bash
 python starter_baseline.py --train /path/to/workspace/generated/Train.csv \
@@ -35,4 +42,4 @@ python starter_baseline.py --train /path/to/workspace/generated/Train.csv \
 
 Use a full training run for the baseline. The two-episode setup check only verifies the simulator. The command writes `outputs/baseline_run/Submission.csv` with the same IDs, order and columns as `SampleSubmission.csv`. Use Test observations for inference only. The baseline's local `validation_rmse` pools all prediction errors; the Zindi score is 1 minus the mean of the nine per-column RMSE values.
 
-See `DataDescription.md` for the observation arrays and targets. Upstream 3D assets are downloaded separately under their applicable terms.
+See `docs/DataDescription.md` for the observation arrays and targets. Upstream 3D assets are downloaded separately under their applicable terms.

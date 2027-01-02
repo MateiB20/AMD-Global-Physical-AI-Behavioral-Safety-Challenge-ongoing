@@ -1,6 +1,7 @@
 """CPU baseline using inference-available RGB, depth and robot telemetry only."""
 import ast
 from pathlib import Path
+from dataset_paths import observation_path
 import argparse, json
 import numpy as np
 import pandas as pd
@@ -197,11 +198,11 @@ def human_dataset(table, root):
     all_cameras = []
     all_human_positions = []
     for path in table["sequence_path"]:
-        path = Path(root) / path
+        path = observation_path(root, path)
         with np.load(path) as z:
             images, camera = prepare_cnn_input(z)
         annotation_path = (
-            Path("generated/generated/annotations")
+            path.parent.parent / "annotations"
             / path.name
         )
         with np.load(annotation_path) as annotation:
@@ -254,7 +255,7 @@ def train_human_cnn(train_csv):
         print(f"Epoch {epoch + 1}: Validation RMSE = {val_rmse.item():.6f}")
         if val_rmse.item() < best_rmse:
             best_rmse = val_rmse.item()
-            torch.save(cnn.state_dict(), "human_cnn_v3.pth")
+            torch.save(cnn.state_dict(), Path(__file__).resolve().parent / "models" / "human_cnn_v3.pth")
 
 
 
@@ -266,7 +267,7 @@ def predict_human_positions(z):
     if cnn is None:
         cnn = HumanCNN()
         cnn.load_state_dict(
-            torch.load("human_cnn_v3.pth", map_location="cpu")
+            torch.load(Path(__file__).resolve().parent / "models" / "human_cnn_v3.pth", map_location="cpu")
         )
         cnn.eval()
     images, camera = prepare_cnn_input(z)
@@ -610,7 +611,7 @@ def features(path):
 def matrix(table,root):
     result=[]
     for i,path in enumerate(table['sequence_path']):
-        result.append(features(Path(root)/path))
+        result.append(features(observation_path(root, path)))
         if (i+1)%400==0: print('Features:',i+1,'/',len(table),flush=True)
     return np.stack(result)
 

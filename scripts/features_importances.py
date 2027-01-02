@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 model_data = joblib.load(
-    Path(__file__).resolve().parent
+    Path(__file__).resolve().parents[1]
     / "experiments"
     / "feature_selection"
     / "baseline_5frames_no_rgb_no_q90_mean_min_speed_features_rfe_90"

@@ -18,20 +18,20 @@ if overlap:
     raise ValueError("Duplicate episode IDs detected!")
 
 old["sequence_path"] = old["sequence_path"].apply(
-    lambda p: str(old_path.parent / p)
+    lambda p: (Path("../..") / old_path.parent / p.replace('\\', "/")).as_posix()
 )
 
 new["sequence_path"] = new["sequence_path"].apply(
-    lambda p: str(new_path.parent / p)
+    lambda p: (Path("../..") / new_path.parent / p.replace('\\', "/")).as_posix()
 )
 
 combined = pd.concat([old, new], ignore_index=True)
 
 assert combined["sequence_path"].apply(
-    lambda p: Path(p).is_file()
+    lambda p: (Path("data/processed") / p).is_file()
 ).all(), "Some input files are missing!"
 
-combined.to_csv("Train_combined.csv", index=False)
+combined.to_csv("data/processed/Train_combined.csv", index=False)
 
 print("Combined episodes:", len(combined))
 print("Unique IDs:", combined["ID"].is_unique)
