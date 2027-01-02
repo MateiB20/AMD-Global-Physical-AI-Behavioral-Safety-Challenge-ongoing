@@ -43,3 +43,15 @@ python starter_baseline.py --train /path/to/workspace/generated/Train.csv \
 Use a full training run for the baseline. The two-episode setup check only verifies the simulator. The command writes `outputs/baseline_run/Submission.csv` with the same IDs, order and columns as `SampleSubmission.csv`. Use Test observations for inference only. The baseline's local `validation_rmse` pools all prediction errors; the Zindi score is 1 minus the mean of the nine per-column RMSE values.
 
 See `docs/DataDescription.md` for the observation arrays and targets. Upstream 3D assets are downloaded separately under their applicable terms.
+
+## Verify and explore the extracted batch
+
+From the repository root with the Python environment active:
+
+```bash
+python -m unittest discover -s tests -v
+python validate_dataset.py generated/generated/Train.csv --annotations
+jupyter lab notebooks/ExploreTraining.ipynb
+```
+
+The notebook uses only the training batch. Its four figures cover RGB and depth, camera motion, risk distributions and correlations. Save executed copies under `outputs/`. To inspect validation errors, align `validation_predictions.csv` with `validation_ids.csv` by row and join the labels by ID. The saved model is refitted on all training episodes after validation.
