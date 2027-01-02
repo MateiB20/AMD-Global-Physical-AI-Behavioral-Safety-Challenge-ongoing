@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from motion_features import acceleration_features, project_risks
+from src.features.motion_features import acceleration_features, project_risks
 
 
 class AccelerationTests(unittest.TestCase):

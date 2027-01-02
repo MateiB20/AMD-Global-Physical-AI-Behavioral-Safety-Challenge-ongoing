@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import numpy as np
 import pandas as pd
-from dataset_paths import observation_path
+from src.features.dataset_paths import observation_path
 
 TARGETS = [f"risk_{a}_{h}s" for a in ("forward", "slow", "stop") for h in (1, 2, 3)]
 SHAPES = {"rgb": (9,192,256,3), "depth": (9,192,256), "camera_to_episode": (9,4,4),

@@ -1,7 +1,8 @@
 """CPU baseline using inference-available RGB, depth and robot telemetry only."""
 import ast
 from pathlib import Path
-from dataset_paths import observation_path
+from src.features.dataset_paths import observation_path
+from src.features.motion_features import acceleration_features
 import argparse, json
 import numpy as np
 import pandas as pd
@@ -255,8 +256,7 @@ def train_human_cnn(train_csv):
         print(f"Epoch {epoch + 1}: Validation RMSE = {val_rmse.item():.6f}")
         if val_rmse.item() < best_rmse:
             best_rmse = val_rmse.item()
-            torch.save(cnn.state_dict(), Path(__file__).resolve().parent / "models" / "human_cnn_v3.pth")
-    torch.save(cnn.state_dict(), Path(__file__).resolve().parent / "models" / "human_cnn.pth")
+            torch.save(cnn.state_dict(), Path(__file__).resolve().parents[2] / "models" / "human_cnn_v3.pth")
 
 
 
@@ -268,7 +268,7 @@ def predict_human_positions(z):
     if cnn is None:
         cnn = HumanCNN()
         cnn.load_state_dict(
-            torch.load(Path(__file__).resolve().parent / "models" / "human_cnn_v3.pth", map_location="cpu")
+            torch.load(Path(__file__).resolve().parents[2] / "models" / "human_cnn_v3.pth", map_location="cpu")
         )
         cnn.eval()
     images, camera = prepare_cnn_input(z)
@@ -278,7 +278,7 @@ def predict_human_positions(z):
 
 
 
-def features(path):
+def features(path, *, acceleration=False):
     with np.load(path,allow_pickle=False) as z:
         # Three causal frames, tiled image statistics, changes and complete telemetry.
         #depth=z['depth'][[0,4,8],::4,::4].astype(np.float32)
@@ -607,104 +607,33 @@ def features(path):
             np.array(trajectory_features)
             #np.array(geometry_features)
         ])
+        if acceleration:
+            blocks.append(acceleration_features(
+                timestamps, z["telemetry"][:, :3], human_positions
+            ))
         return np.concatenate(blocks).astype(np.float32)
 
-def matrix(table,root):
+def matrix(table, root, *, acceleration=False):
     result=[]
     for i,path in enumerate(table['sequence_path']):
-        result.append(features(observation_path(root, path)))
+        result.append(features(observation_path(root, path), acceleration=acceleration))
         if (i+1)%400==0: print('Features:',i+1,'/',len(table),flush=True)
     return np.stack(result)
 
 def rmse(y,p):
     return float(np.sqrt(np.mean(np.square(np.asarray(y,dtype=np.float64)-p))))
 
+def ensemble_tests(X, y, it, iv):
+    model_et = ExtraTreesRegressor(
+        n_estimators=256,
+        min_samples_leaf=3,
+        max_features=0.8,
+        n_jobs=4,
+        random_state=41
+    )
 
-
-"""
-class ActionSpecificRegressor:
-    def __init__(self):
-        self.models = [
-            ExtraTreesRegressor(
-                n_estimators=256,
-                min_samples_leaf=3,
-                max_features=.8,
-                n_jobs=4,
-                random_state=41
-            )
-            for _ in range(3)
-        ]
-    def fit(self, X, y):
-        for i in range(3):
-            self.models[i].fit(X,y[:, i*3:(i+1)*3])
-        return self
-    def predict(self, X):
-        predictions = []
-        for model in self.models:
-            predictions.append(model.predict(X))
-        return np.concatenate(predictions, axis=1)
-
-class ActionSpecificRegressor:
-    def __init__(self):
-        self.models = [
-            CatBoostRegressor(
-                iterations=709,
-                depth=4,
-                learning_rate=0.03,
-                l2_leaf_reg=5,
-                loss_function="MultiRMSE",
-                random_seed=41,
-                thread_count=4,
-                verbose=100
-            )
-            for _ in range(3)
-        ]
-    def fit(self, X, y):
-        for i in range(3):
-            self.models[i].fit(
-                X,
-                y[:, i*3:(i+1)*3]
-            )
-        return self
-
-    def predict(self, X):
-        predictions = []
-        for model in self.models:
-            predictions.append(model.predict(X))
-        return np.concatenate(predictions, axis=1)
-"""
-"""
-def make_model():
-    return ActionSpecificRegressor()
-
-"""
-def make_model():
-    #return ActionSpecificRegressor()
-    # return MultiOutputRegressor(
-    return ExtraTreesRegressor(
-            n_estimators=256,
-            #more stable predictions
-            #n_estimators=512,
-            min_samples_leaf=3,
-            #more regularized learning
-            #min_samples_leaf=5,
-            #more specific relationships between observations
-            #min_samples_leaf=1,
-            #min_samples_leaf=2,
-            max_features=.8,
-            #different trees are encouraged to learn different patterns
-            #max_features=.5,
-            n_jobs=4,
-            random_state=41
-            #mild restrictions to how many levels deep a decision tree is allowed to grow
-            #max_depth=20
-        )
-    #)
-
-"""
-def make_model():
-    return CatBoostRegressor(
-        iterations=1500,
+    model_cb = CatBoostRegressor(
+        iterations=709,
         depth=4,
         learning_rate=0.03,
         l2_leaf_reg=5,
@@ -713,22 +642,73 @@ def make_model():
         thread_count=4,
         verbose=100
     )
-"""
-"""
-def make_model():
-    return MultiOutputRegressor(
-        CatBoostRegressor(
+
+    model_et.fit(X[it], y[it])
+    model_cb.fit(X[it], y[it])
+
+    pred_et = model_et.predict(X[iv])
+    pred_cb = model_cb.predict(X[iv])
+
+    percentages = np.linspace(0, 1, 11)
+    results = []
+    for p in percentages:
+        pred = p * pred_et + (1 - p) * pred_cb
+
+        pred = np.clip(pred, 0, 1)
+
+        error = rmse(y[iv], pred)
+
+        print(
+            f"ExtraTrees: {p * 100:.0f}%, "
+            f"CatBoost: {(1-p) * 100:.0f}%, "
+            f"RMSE: {error:.8f}"
+        )
+
+        results.append({
+            "ExtraTrees": round(p * 100),
+            "CatBoost": round((1-p) * 100),
+            "validation_rmse": error
+        })
+
+    return results
+
+class EnsembleRegressor:
+    def __init__(self):
+        self.et = ExtraTreesRegressor(
+            n_estimators=256,
+            min_samples_leaf=3,
+            max_features=0.8,
+            n_jobs=4,
+            random_state=41
+        )
+
+        self.cb = CatBoostRegressor(
             iterations=709,
             depth=4,
             learning_rate=0.03,
             l2_leaf_reg=5,
-            loss_function="RMSE",
+            loss_function="MultiRMSE",
             random_seed=41,
             thread_count=4,
             verbose=100
         )
-    )
-"""
+
+    def fit(self, X, y):
+        self.et.fit(X, y)
+        self.cb.fit(X, y)
+        return self
+
+    def predict(self, X):
+        pred_et = self.et.predict(X)
+        pred_cb = self.cb.predict(X)
+        predictions = (
+                0.6 * pred_et +
+                0.4 * pred_cb
+        )
+        return np.clip(predictions, 0, 1)
+
+def make_model():
+    return EnsembleRegressor()
 
 def train(train_csv, output):
     train_csv=Path(train_csv)
@@ -742,6 +722,22 @@ def train(train_csv, output):
     it,iv=train_test_split(np.arange(len(y)),test_size=.2,random_state=41)
 
 
+
+    """
+    results = ensemble_tests(X, y, it, iv)
+
+    results_df = pd.DataFrame(results)
+
+    results_df.to_csv(
+        output / "ensemble_results.csv",
+        index=False
+    )
+
+    print(results_df)
+
+    return results
+    """
+
     """
     #relief feature elimination tests
     np.arange(len(y))
@@ -751,107 +747,19 @@ def train(train_csv, output):
     print(results_df.drop(columns=["selected_features"]))
     return results
     """
-
-    #relief feature elimination
-    #rfe_results = pd.read_csv(
-    #    "experiments/feature_selection/baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_and_horizon_and_geometry_features_rfe/rfe_results.csv"
-    #)
-    """
-    rfe_results = pd.read_csv("experiments/feature_selection/baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_and_trajectories_rfe/rfe_results.csv")
-    best_result = rfe_results.loc[
-        rfe_results["validation_rmse"].idxmin()
-    ]
-    remaining_features = np.array(
-        ast.literal_eval(best_result["selected_features"]),
-        dtype=int
-    )
-    print("Original features:", X.shape[1])
-    print("Selected percentage:", best_result["percent"])
-    print("Selected features:", len(remaining_features))
-    X = X[:, remaining_features]
-    """
+    # Final ensemble training (all 697 features).
     remaining_features = np.arange(X.shape[1])
-    model=make_model().fit(X[it],y[it]) #, eval_set=(X[iv], y[iv]),early_stopping_rounds=100,use_best_model=True)
+    print("Selected features:", len(remaining_features))
+    model = make_model().fit(X[it], y[it])
 
-    """
-    #neural networks
-    scaler = StandardScaler()
-    XTensor = torch.tensor(X, dtype=torch.float32)
-    yTensor = torch.tensor(y, dtype=torch.float32)
-
-    # cross-validation parameters
-    hiddenSizes = [8, 16, 32, 64, 128] # hidden layer sizes to test
-    kFolds = 5
-    learningRate = 0.001
-    epochs = 100
-    # cross-validation setup
-    kfold = KFold(n_splits=kFolds, shuffle=True, random_state=42)  # ...
-    bestHiddenSize = None
-    bestRMSE = float("inf")
-    # for each possible value of the hiden size
-    # ...
-
-    for hiddenSize in hiddenSizes:
-        # determine accuracy ofer each fold
-        foldRMSES = []
-        for trainIdx, valIdx in kfold.split(X):
-            # split data for this fold
-            XTrain, XVal = X[trainIdx], X[valIdx]  # ...
-            yTrain, yVal = y[trainIdx], y[valIdx]  # ...
-            XTrainTensor = torch.tensor(XTrain, dtype=torch.float32)
-            yTrainTensor = torch.tensor(yTrain, dtype=torch.float32)
-            XValTensor = torch.tensor(XVal, dtype=torch.float32)
-            yValTensor = torch.tensor(yVal, dtype=torch.float32)
-            # create data loader for training
-            trainDataset = TensorDataset(XTrainTensor, yTrainTensor)  # ...
-            trainLoader = DataLoader(dataset=trainDataset, batch_size=16, shuffle=True)
-            XTrain, XVal = X[trainIdx], X[valIdx]
-            yTrain, yVal = y[trainIdx], y[valIdx]
-            scaler = StandardScaler()
-            XTrain = scaler.fit_transform(XTrain)
-            XVal = scaler.transform(XVal)
-
-            # model, optimizer, and loss function
-            model = RobotNN(X.shape[1], hiddenSize)  # ...
-            optimizer = optim.Adam(model.parameters(), lr=learningRate)  # ...
-            lossFunc = nn.MSELoss()  # ...
-
-            # train and evaluate model
-            trainModel(model, trainLoader, lossFunc, optimizer, epochs)
-
-            rmse = evaluateModel(model, XValTensor, yValTensor)  # ...
-            foldRMSES.append(rmse)
-
-        avgRMSE = sum(foldRMSES) / kFolds
-        print(f'Hidden size: {hiddenSize}, average error: {avgRMSE}')
-        # update best hidden size if current one is better
-        # ...
-        if avgRMSE < bestRMSE:
-            bestRMSE = avgRMSE
-            bestHiddenSize = hiddenSize
-
-    print(f'Best hidden size: {bestHiddenSize}, best CV accuracy: {bestRMSE}')
-    # train final model with the best hidden size
-    # ...
-    xTrain, xTest, yTrain, yTest = train_test_split(X, y, test_size=0.3, random_state=1)
-    XTrainTensor = torch.tensor(xTrain, dtype=torch.float32)
-    yTrainTensor = torch.tensor(yTrain, dtype=torch.float32)
-    XValTensor = torch.tensor(xTest, dtype=torch.float32)
-    yValTensor = torch.tensor(yTest, dtype=torch.float32)
-
-    trainDataset = TensorDataset(XTrainTensor, yTrainTensor)
-    trainLoader = DataLoader(dataset=trainDataset, batch_size=16, shuffle=True)
-
-    model = RobotNN(X.shape[1], bestHiddenSize)
-    optimizer = optim.Adam(model.parameters(), lr=learningRate)
-    lossFunc = nn.CrossEntropyLoss()
-    trainModel(model, trainLoader, lossFunc, optimizer, epochs)
-
-    # final evaluation on test set
-    testAccuracy = evaluateModel(model, XValTensor, yValTensor)
-    print(f'Final test accuracy with best hidden size {bestHiddenSize}: {testAccuracy}')
-    """
-
+    pred_et = model.et.predict(X[iv])
+    pred_cb = model.cb.predict(X[iv])
+    results = []
+    for p in np.linspace(0, 1, 11):
+        error = rmse(y[iv], np.clip(p * pred_et + (1-p) * pred_cb, 0, 1))
+        print(f"ExtraTrees: {p:.0%}, CatBoost: {1-p:.0%}, RMSE: {error:.8f}")
+        results.append({"ExtraTrees": round(p*100), "CatBoost": round((1-p)*100), "validation_rmse": error})
+    pd.DataFrame(results).to_csv(output / "ensemble_results.csv", index=False)
     pred=model.predict(X[iv])
     prior=np.broadcast_to(y[it].mean(0),y[iv].shape)
     metrics={'validation_rows':len(iv),'validation_rmse':rmse(y[iv],pred),'train_prior_rmse':rmse(y[iv],prior),
@@ -912,8 +820,6 @@ if __name__=='__main__':
     print(a.output)
     a.output.mkdir(parents=True,exist_ok=True)
 
-    #train_human_cnn(a.train)
-    #"""
     if a.model:
         model = joblib.load(a.model)
     else:
@@ -921,4 +827,3 @@ if __name__=='__main__':
         model = train(a.train, a.output)
     if a.test:
         predict(model,a.test,a.output/'Submission.csv')
-    #"""

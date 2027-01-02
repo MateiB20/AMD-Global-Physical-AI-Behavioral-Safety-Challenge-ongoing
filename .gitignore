@@ -9,3 +9,4 @@ __pycache__/
 generated_b/
 .ipynb_checkpoints/
 .vscode/
+*.crdownload

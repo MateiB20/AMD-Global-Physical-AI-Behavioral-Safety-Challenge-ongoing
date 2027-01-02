@@ -80,7 +80,13 @@ print("Selected features:", len(selected_names))
 
 print(results.head(30).to_string(index=False))
 
-results.to_csv("feature_importance_speed_rfe_90.csv", index=False)
+results.to_csv(
+    Path(__file__).resolve().parents[1]
+    / "data"
+    / "processed"
+    / "feature_importance_speed_rfe_90.csv",
+    index=False,
+)
 
 print("\nSPEED FEATURE IMPORTANCES:")
 

@@ -4,9 +4,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from motion_features import ACCELERATION_NAMES, project_risks
-from starter_baseline_ensemble import TARGETS, make_model, matrix
-from validate_dataset import check_labels
+from src.features.motion_features import ACCELERATION_NAMES, project_risks
+from src.models.starter_baseline_ensemble import TARGETS, make_model, matrix
+from src.evaluation.validate_dataset import check_labels
 
 
 def evaluate(y, prediction):

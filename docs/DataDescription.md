@@ -9,9 +9,9 @@ Version: P1-v8-release1. Counts refer to episodes. Generate training observation
 | TrainMetadata.csv | Zindi Data tab | Reference training metadata for analysis and stratification |
 | Test.csv | Zindi Data tab | Index of 2,160 Test episodes, with ID and relative sequence path |
 | TestInputs.zip | Zindi Data tab | Test RGB-D packets for inference only |
-| SampleSubmission.csv | Zindi Data tab | Exact Test ID order and nine prediction columns |
+| data/raw/SampleSubmission.csv | Zindi Data tab | Exact Test ID order and nine prediction columns |
 | GenerateTrain.ipynb, simulator/, TRAIN_GENERATION.json | Phase1TrainGenerator.zip | Setup check and recipe for generating training data |
-| starter_baseline.py | Phase1TrainGenerator.zip | CPU baseline that trains on generated data and writes a submission |
+| src/models/starter_baseline.py | Phase1TrainGenerator.zip | CPU baseline that trains on generated data and writes a submission |
 | generated/Train.csv, generated/inputs/ and generated/annotations/ | Your simulator workspace | Generated labels and matching observations, with training-only auxiliary annotations |
 
 Extract `TestInputs.zip` beside `Test.csv`, keeping the `TestInputs/` folder. For training, use the generator's `generated/Train.csv` with the NPZs it writes. Load NPZ files with `np.load(path, allow_pickle=False)`. See `README.md` for a baseline command.
@@ -66,4 +66,4 @@ Train and Test use independent seed domains and motion keys. No episode contribu
 Each generated training annotation contains `human_position_episode` (9 x 3, float32; human root position in metres) and `human_mask` (9 x 192 x 256, bool). The mask is an automatically derived foreground mask from human-present vs human-removed depth (difference over 0.12 m, observed depth between 0.08 and 7.8 m), not manual pixel annotation. Static background depth is not distributed. Neither annotation is available at Test inference; a model must estimate any required human state from its permitted inputs.
 
 ## Provenance and rights
-Generated using Habitat-Lab/Sim 0.3.3, the Habitat v0.3.x benchmark scene assets, Habitat Humanoids, the Habitat Spot + Arm model and YCB scene assets. See `THIRD_PARTY_NOTICES.md`, `simulator/asset_lock.json` and the upstream dataset cards. Source assets are fetched from their public repositories rather than redistributed in this package. The competition dataset licence will accompany the data when it is released.
+Generated using Habitat-Lab/Sim 0.3.3, the Habitat v0.3.x benchmark scene assets, Habitat Humanoids, the Habitat Spot + Arm model and YCB scene assets. See `docs/THIRD_PARTY_NOTICES.md`, `simulator/asset_lock.json` and the upstream dataset cards. Source assets are fetched from their public repositories rather than redistributed in this package. The competition dataset licence will accompany the data when it is released.

@@ -19,7 +19,7 @@ python -c 'import habitat, habitat_sim; print(habitat.__version__, habitat_sim._
 A driver exposing a usable EGL device is required. A container or shared-host scheduler must expose the graphics device; merely installing PyTorch/ROCm does not establish renderer support. The environment recipe is pinned, while fresh installation on every supported platform is a separate qualification step. See official installation instructions: https://github.com/facebookresearch/habitat-lab/tree/v0.3.3 and https://github.com/facebookresearch/habitat-sim/tree/v0.3.3.
 
 ## 2. Get the public assets
-Review `../THIRD_PARTY_NOTICES.md` and upstream terms first. The following command fetches an explicit file allowlist from pinned Hugging Face dataset revisions and verifies SHA-256 hashes. No third-party raw mesh/motion/URDF assets are bundled. No authentication token is stored in code.
+Review `../docs/THIRD_PARTY_NOTICES.md` and upstream terms first. The following command fetches an explicit file allowlist from pinned Hugging Face dataset revisions and verifies SHA-256 hashes. No third-party raw mesh/motion/URDF assets are bundled. No authentication token is stored in code.
 
 The downloader was tested in the **Python 3.12 baseline environment** with huggingface-hub 1.12.0 (included in requirements-baseline.txt). Use that interpreter for downloading; use the separate Python 3.9 Habitat interpreter for generation.
 
@@ -72,7 +72,7 @@ Counts and family proportions are fixed by `engine/scenario_mix.py`; each exampl
 After generation, return to your Python 3.12 baseline environment to train on your own CSV (its sequence paths are relative to generated/):
 
 ```bash
-"$BASELINE_PYTHON" starter_baseline.py --train ./my_train_workspace/generated/Train.csv --output generated_train_baseline
+"$BASELINE_PYTHON" -m src.models.starter_baseline --train ./my_train_workspace/generated/Train.csv --output generated_train_baseline
 ```
 
 The two-row smoke sample is only an installation check. Use the full generation recipe or additional independent episodes for a useful model.

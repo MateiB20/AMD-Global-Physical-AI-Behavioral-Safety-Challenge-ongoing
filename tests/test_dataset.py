@@ -3,8 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
-from dataset_paths import observation_path
-from validate_dataset import TARGETS, check_labels, validate
+from src.features.dataset_paths import observation_path
+from src.evaluation.validate_dataset import TARGETS, check_labels, validate
 
 
 class DatasetTests(unittest.TestCase):
