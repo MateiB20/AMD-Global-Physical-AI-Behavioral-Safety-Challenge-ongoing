@@ -2,6 +2,7 @@
 import ast
 from pathlib import Path
 from dataset_paths import observation_path
+from motion_features import acceleration_features
 import argparse, json
 import numpy as np
 import pandas as pd
@@ -277,7 +278,7 @@ def predict_human_positions(z):
 
 
 
-def features(path):
+def features(path, *, acceleration=False):
     with np.load(path,allow_pickle=False) as z:
         # Three causal frames, tiled image statistics, changes and complete telemetry.
         #depth=z['depth'][[0,4,8],::4,::4].astype(np.float32)
@@ -606,12 +607,16 @@ def features(path):
             np.array(trajectory_features)
             #np.array(geometry_features)
         ])
+        if acceleration:
+            blocks.append(acceleration_features(
+                timestamps, z["telemetry"][:, :3], human_positions
+            ))
         return np.concatenate(blocks).astype(np.float32)
 
-def matrix(table,root):
+def matrix(table, root, *, acceleration=False):
     result=[]
     for i,path in enumerate(table['sequence_path']):
-        result.append(features(observation_path(root, path)))
+        result.append(features(observation_path(root, path), acceleration=acceleration))
         if (i+1)%400==0: print('Features:',i+1,'/',len(table),flush=True)
     return np.stack(result)
 

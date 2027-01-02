@@ -55,3 +55,27 @@ jupyter lab notebooks/ExploreTraining.ipynb
 ```
 
 The notebook uses only the training batch. Its four figures cover RGB and depth, camera motion, risk distributions and correlations. Save executed copies under `outputs/`. To inspect validation errors, align `validation_predictions.csv` with `validation_ids.csv` by row and join the labels by ID. The saved model is refitted on all training episodes after validation.
+
+## Acceleration and cumulative risk experiment
+
+Run from the repository root with the baseline environment active. Choose a new output directory.
+
+```bash
+python -m unittest discover -s tests -v
+OMP_NUM_THREADS=2 python experiment_motion.py --output outputs/motion_02
+```
+
+The runner uses the existing 60/40 ensemble and 80/20 split (seed 41). It fits two validation models with either 697 original features or 703 features including horizontal acceleration. A quadratic least-squares fit over all nine observed timestamps estimates x and z acceleration and magnitude for the robot (telemetry) and person (CNN estimates). No training annotations enter these features.
+
+Each model produces raw predictions and a separate least-squares isotonic projection across 1, 2 and 3 seconds within each action. The projection uses no labels. The runner writes acceleration.csv, four validation prediction tables with IDs, and metrics.csv. The nine risk columns in metrics.csv are per-target RMSEs. local_score is one minus their mean. drops counts decreasing adjacent horizons, while affected_episodes counts distinct rows with any decrease. The runner does not refit a submission model or change the default baseline.
+
+On 173 validation episodes from the 864-row generated batch:
+
+| Variant | Pooled RMSE | Local score | Drops |
+|---|---:|---:|---:|
+| Original | 0.24024629 | 0.77528345 | 70 |
+| Isotonic only | 0.24024579 | 0.77528409 | 0 |
+| Acceleration only | 0.23972515 | 0.77584505 | 67 |
+| Both | 0.23972447 | 0.77584595 | 0 |
+
+These are single-split results. Adding columns also changes randomized tree splits. Evaluate additional splits before drawing conclusions about generalization.
