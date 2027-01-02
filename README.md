@@ -12,9 +12,15 @@ The generator writes `generated/Train.csv` and its matching `inputs/*.npz`. Use 
 
 ## Archived experiments
 
-The original runs live in `experiments/baseline_*/`. Some contain only feature selection or ensemble comparisons. Use a fresh directory under the ignored `outputs/` for each new run.
+The original runs are grouped under `experiments/` by purpose:
 
-Run `python features_importances.py` from the repository root to read the archived `experiments/baseline_5frames_no_rgb_no_q90_mean_min_speed_features_rfe_90/baseline.joblib`. This replaces `feature_importance_speed_rfe_90.csv` in the current directory.
+- `experiments/baselines/` contains the standard tabular baseline variants.
+- `experiments/feature_selection/` contains ReliefF/RFE experiments and their selected-feature reports.
+- `experiments/ensembles/` contains CNN and ensemble experiments.
+
+Use a fresh directory under the ignored `outputs/` for each new run.
+
+Run `python features_importances.py` from the repository root to read the archived `experiments/feature_selection/baseline_5frames_no_rgb_no_q90_mean_min_speed_features_rfe_90/baseline.joblib`. This replaces `feature_importance_speed_rfe_90.csv` in the current directory.
 
 ## Run the baseline and make a submission
 

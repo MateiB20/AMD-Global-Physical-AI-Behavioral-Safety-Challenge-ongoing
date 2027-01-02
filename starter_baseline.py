@@ -753,10 +753,10 @@ def train(train_csv, output):
 
     #relief feature elimination
     #rfe_results = pd.read_csv(
-    #    "experiments/baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_and_horizon_and_geometry_features_rfe/rfe_results.csv"
+    #    "experiments/feature_selection/baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_and_horizon_and_geometry_features_rfe/rfe_results.csv"
     #)
     """
-    rfe_results = pd.read_csv("experiments/baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_and_trajectories_rfe/rfe_results.csv")
+    rfe_results = pd.read_csv("experiments/feature_selection/baseline_5frames_no_rgb_no_q90_mean_min_select_speed_features_and_time_to_clear_closing_velocity_and_trajectories_rfe/rfe_results.csv")
     best_result = rfe_results.loc[
         rfe_results["validation_rmse"].idxmin()
     ]
